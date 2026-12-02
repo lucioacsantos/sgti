@@ -13,13 +13,16 @@ logger = logging.getLogger(__name__)
 
 
 def _require_admin(current_service: models.ServiceAccount) -> None:
-    """Verifica se o ator (usuário AD) possui perfil admin."""
+    """Usuários (manuais ou de teste: token_hash JSON) exigem role admin.
+    Automações autenticadas por service token (token_hash bcrypt, não-JSON)
+    têm direito admin de integração: precisam manter dados derivados (ex.:
+    migração de VM entre hosts, reconciliação de descobertas)."""
     import json
     try:
         user_data = json.loads(current_service.token_hash)
-        roles = user_data.get("roles", [])
     except Exception:
-        roles = []
+        return  # automação (hash bcrypt, não é JSON)
+    roles = user_data.get("roles", []) if isinstance(user_data, dict) else []
     if "admin" not in roles:
         raise HTTPException(status_code=403, detail="Required role(s): ['admin']")
 
@@ -147,6 +150,23 @@ def delete_tipo_relacionamento(
 rel_router = APIRouter(prefix="/relacionamentos", tags=["Relacionamentos"])
 
 
+def _dados_no_ativo(ativo: "models.Ativo") -> dict:
+    return {
+        "id": ativo.id,
+        "nome": ativo.nome,
+        "descricao": ativo.descricao,
+        "fqdn": ativo.fqdn,
+        "tipo_id": ativo.tipo_id,
+        "tipo": ativo.tipo.nome if ativo.tipo else None,
+        "ambiente_id": ativo.ambiente_id,
+        "ambiente": ativo.ambiente.nome if ativo.ambiente else None,
+        "status_id": ativo.status_id,
+        "status": ativo.status.nome if ativo.status else None,
+        "criticidade_id": ativo.criticidade_id,
+        "criticidade": ativo.criticidade.nivel if ativo.criticidade else None,
+    }
+
+
 @rel_router.get("/grafo", response_model=schemas.GrafoResponse)
 def read_grafo_relacionamentos(
     ambiente_id: Optional[int] = None,
@@ -207,30 +227,44 @@ def read_grafo_relacionamentos(
 
     nos: dict[int, dict] = {}
     for ativo in ativos_query.all():
-        nos[ativo.id] = {
-            "id": ativo.id,
-            "nome": ativo.nome,
-            "descricao": ativo.descricao,
-            "fqdn": ativo.fqdn,
-            "tipo_id": ativo.tipo_id,
-            "tipo": ativo.tipo.nome if ativo.tipo else None,
-            "ambiente_id": ativo.ambiente_id,
-            "ambiente": ativo.ambiente.nome if ativo.ambiente else None,
-            "status_id": ativo.status_id,
-            "status": ativo.status.nome if ativo.status else None,
-            "criticidade_id": ativo.criticidade_id,
-            "criticidade": ativo.criticidade.nivel if ativo.criticidade else None,
-        }
+        nos[ativo.id] = _dados_no_ativo(ativo)
 
-    # 2. Arestas (relacionamentos) — filtro por tipo + corte pelos extremos sobreviventes
     rels_query = db.query(models.Relacionamento).options(
         joinedload(models.Relacionamento.tipo)
     )
     if tipo_relacionamento_id:
         rels_query = rels_query.filter(models.Relacionamento.tipo_id == tipo_relacionamento_id)
 
+    # 1.5 Busca por termo: expande a vizinhança (1 salto) do que casou, para que o
+    #     nó encontrado continue conectado no mapa em vez de ficar isolado e sumir.
+    ids_batem = set(nos.keys()) if termo else None
+    rels = rels_query.all()
+    if ids_batem is not None:
+        faltantes: set[int] = set()
+        for rel in rels:
+            if rel.origem_id in ids_batem and rel.destino_id not in nos:
+                faltantes.add(rel.destino_id)
+            if rel.destino_id in ids_batem and rel.origem_id not in nos:
+                faltantes.add(rel.origem_id)
+        if faltantes:
+            vizinhos = (
+                db.query(models.Ativo)
+                .options(
+                    joinedload(models.Ativo.tipo),
+                    joinedload(models.Ativo.ambiente),
+                    joinedload(models.Ativo.status),
+                    joinedload(models.Ativo.criticidade),
+                )
+                .filter(models.Ativo.id.in_(faltantes))
+            )
+            for ativo in vizinhos:
+                nos[ativo.id] = _dados_no_ativo(ativo)
+
+    # 2. Arestas (relacionamentos) — filtro por tipo + corte pelos extremos sobreviventes
     edges: list[dict] = []
-    for rel in rels_query.all():
+    for rel in rels:
+        if termo and rel.origem_id not in ids_batem and rel.destino_id not in ids_batem:
+            continue
         if rel.origem_id not in nos or rel.destino_id not in nos:
             continue
         edges.append({
@@ -264,7 +298,11 @@ def read_grafo_relacionamentos(
         graus[aresta["origem_id"]] = graus.get(aresta["origem_id"], 0) + 1
         graus[aresta["destino_id"]] = graus.get(aresta["destino_id"], 0) + 1
     if not incluir_isolados:
-        nos = {no_id: dados for no_id, dados in nos.items() if graus[no_id] > 0}
+        nos = {
+            no_id: dados
+            for no_id, dados in nos.items()
+            if graus.get(no_id, 0) > 0 or (ids_batem and no_id in ids_batem)
+        }
         edges = [
             aresta for aresta in edges
             if aresta["origem_id"] in nos and aresta["destino_id"] in nos

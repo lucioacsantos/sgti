@@ -12,6 +12,7 @@ from ldap_backend import get_current_user
 import json
 import models, datetime
 import os
+import time
 from pathlib import Path
 from dotenv import load_dotenv
 
@@ -24,6 +25,11 @@ load_dotenv()
 # Define o nome do Header que a automação deve enviar
 API_KEY_NAME = "X-Service-Token"
 api_key_header = APIKeyHeader(name=API_KEY_NAME, auto_error=False)
+
+# Cache da verificação bcrypt dos tokens de serviço (token -> (account_id, expira_em))
+# TTL curto: alterações/revogações de service account passam a valer em segundos.
+SERVICE_TOKEN_CACHE_TTL = 60
+_service_token_cache: dict[str, tuple[int, float]] = {}
 
 
 def is_manual_user(account: "models.ServiceAccount") -> bool:
@@ -82,9 +88,26 @@ def get_service_account(
     _require_unlocked()
     if not api_key:
         raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN, 
+            status_code=status.HTTP_403_FORBIDDEN,
             detail="Token de serviço ausente."
         )
+
+    # Cache de verificação na memória do processo: bcrypt é lento (~50-100ms por
+    # hash) e automações paginam centenas de requests — sem cache, cada request
+    # re-verifica o token contra TODAS as service accounts (ver auth.py:90).
+    now = time.monotonic()
+    cached = _service_token_cache.get(api_key)
+    if cached and cached[1] > now:
+        account_id, _ = cached
+        account = db.query(models.ServiceAccount).filter(
+            models.ServiceAccount.id == account_id,
+            models.ServiceAccount.is_active == True
+        ).first()
+        if account:
+            _validar_expiracao(account)
+            return account
+        else:
+            _service_token_cache.pop(api_key, None)
 
     # Busca todas as contas ativas para verificar o hash
     accounts = db.query(models.ServiceAccount).filter(
@@ -98,13 +121,20 @@ def get_service_account(
             account = acc
             break
 
-    # Validações: Existência e Expiração
+    # Validações: Existência, Expiração e gravação do cache
     if not account:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Token inválido ou conta inativa."
         )
-    
+
+    _validar_expiracao(account)
+    _service_token_cache[api_key] = (account.id, time.monotonic() + SERVICE_TOKEN_CACHE_TTL)
+
+    return account
+
+def _validar_expiracao(account: "models.ServiceAccount") -> None:
+    """Valida expires_at da service account (timezone-aware ou naive)."""
     expires_at = cast(datetime.datetime, account.expires_at)
     now_utc = datetime.datetime.now(datetime.timezone.utc)
     if expires_at.tzinfo is None:
@@ -115,8 +145,6 @@ def get_service_account(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Token de serviço expirado."
         )
-
-    return account
 
 def ask_llm(question: str, model: str | None = None) -> str:
     llm_url = os.getenv("LLM_API_URL", os.getenv("OLLAMA_API_URL", "http://localhost:11434/api/generate"))

@@ -33,11 +33,16 @@ CONFIANCA_PADRAO = 0.9  # inferência IA: abaixo disso abre verificação manual
 
 
 def _require_admin(current_service: models.ServiceAccount) -> None:
+    """Usuários (manuais ou de teste: token_hash JSON) exigem role admin.
+    Automações autenticadas por service token (token_hash bcrypt, não-JSON)
+    têm direito admin de integração: precisam ratificar itens descobertos por
+    elas mesmas."""
     import json
     try:
-        roles = json.loads(current_service.token_hash).get("roles", [])
+        user_data = json.loads(current_service.token_hash)
     except Exception:
-        roles = []
+        return  # automação (hash bcrypt, não é JSON)
+    roles = user_data.get("roles", []) if isinstance(user_data, dict) else []
     if "admin" not in roles:
         raise HTTPException(status_code=403, detail="Required role(s): ['admin']")
 

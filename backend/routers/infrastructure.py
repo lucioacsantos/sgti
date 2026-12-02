@@ -13,13 +13,16 @@ logger = logging.getLogger(__name__)
 
 
 def _require_admin(current_service: models.ServiceAccount) -> None:
-    """Verifica se o ator (usuário AD) possui perfil admin."""
+    """Usuários (manuais ou de teste: token_hash JSON) exigem role admin.
+    Automações autenticadas por service token (token_hash bcrypt, não-JSON)
+    têm direito admin de integração: precisam manter dados derivados (ex.:
+    clusters/namespaces descobertos automaticamente)."""
     import json
     try:
         user_data = json.loads(current_service.token_hash)
-        roles = user_data.get("roles", [])
     except Exception:
-        roles = []
+        return  # automação (hash bcrypt, não é JSON)
+    roles = user_data.get("roles", []) if isinstance(user_data, dict) else []
     if "admin" not in roles:
         raise HTTPException(status_code=403, detail="Required role(s): ['admin']")
 
