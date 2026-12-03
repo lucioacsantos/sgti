@@ -3,13 +3,18 @@
 # os artefatos JSON consumidos por vrni_reconciliacao.yml.
 ---
 - name: vRNI — coleta de VMs e fluxos
-  hosts: all
+  hosts: localhost
   gather_facts: false
   vars:
-    vrni_page_size: 500
-    vrni_max_flows: 30000
-    vrni_fetch_batch: 500
-    vrni_flows_days: 3
+    vrni_url: https://pani03.energia.org.br
+    vrni_username: lcsantos@energia.org.br
+    vrni_password: Plfcslacs#202611 #"{{ lookup('ansible.builtin.env', 'VRNI_PASSWORD') | default('TROQUE-PELA-CREDENTIAL', true) }}"
+    vrni_domain_type: "LDAP"        # LOCAL | LDAP
+    vrni_domain_value: "energia.org.br"
+    vrni_page_size: 50
+    vrni_max_flows: 500
+    vrni_fetch_batch: 50
+    vrni_flows_days: 1
     vrni_artifacts_dir: /tmp/sgti_vrni
     vrni_validate_certs: false
   tasks:

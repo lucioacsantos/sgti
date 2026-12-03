@@ -37,7 +37,7 @@ VRNI_DOMAIN_TYPE = os.getenv("VRNI_DOMAIN_TYPE", "LDAP")  # LOCAL ou LDAP / VIDM
 
 # Janela menor por padrão: execuções mais frequentes (>= 4x/dia) reduzem a carga
 # por run e aproximam o CMDB do estado atual do vCenter. Primeiro sync pode usar 24.
-VRNI_FLOW_HOURS = int(os.getenv("VRNI_FLOW_HOURS", "4"))
+VRNI_FLOW_HOURS = int(os.getenv("VRNI_FLOW_HOURS", "1"))
 
 # Replay de coletas anteriores sem tocar no vRNI (testes, reprocessamento de mapeamentos)
 VRNI_USE_CACHE = os.getenv("VRNI_USE_CACHE", "false").lower() == "true"
