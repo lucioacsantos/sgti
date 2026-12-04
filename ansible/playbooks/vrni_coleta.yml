@@ -6,11 +6,11 @@
   hosts: localhost
   gather_facts: false
   vars:
-    vrni_url: https://pani03.energia.org.br
-    vrni_username: lcsantos@energia.org.br
-    vrni_password: Plfcslacs#202611 #"{{ lookup('ansible.builtin.env', 'VRNI_PASSWORD') | default('TROQUE-PELA-CREDENTIAL', true) }}"
+    vrni_url: ###
+    vrni_username: ###
+    vrni_password: ### #"{{ lookup('ansible.builtin.env', 'VRNI_PASSWORD') | default('TROQUE-PELA-CREDENTIAL', true) }}"
     vrni_domain_type: "LDAP"        # LOCAL | LDAP
-    vrni_domain_value: "energia.org.br"
+    vrni_domain_value: "###"
     vrni_page_size: 50
     vrni_max_flows: 500
     vrni_fetch_batch: 50

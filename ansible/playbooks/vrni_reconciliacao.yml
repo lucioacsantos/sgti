@@ -8,8 +8,8 @@
   gather_facts: false
   vars:
     vrni_artifacts_dir: /tmp/sgti_vrni
-    cmdb_url: https://sgti-cmdb.energia.org.br
-    cmdb_service_token: Chba42RZCP-HEOciZKEjh-hG0hO3p7ZCAx0X9HlwxS94R4wpSDo5spL-GQ
+    cmdb_url: ###
+    cmdb_service_token: ###
     cmdb_page_ativos: 5000
     cmdb_page_ips: 100
     cmdb_max_itens: 200000
